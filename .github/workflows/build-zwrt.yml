@@ -175,6 +175,6 @@ jobs:
             - Source: `fxfall/ZWRT@${{ inputs.zwrt_ref }}` (`${{ steps.zwrt.outputs.sha }}`)
             - Config: `${{ inputs.config_file }}`
             - Mesh: `zmeshd` + `zmeshd-ir` + `zmesh-ctl` + `luci-app-zmesh`（ZMesh 主控，含 WFA EasyMesh R1–R3+、TP-Link TPDS、华硕 AiMesh、QWRT QMesh、ZTE OEM、OpenWrt ubus）
-            - 附加模块：ttyd / flowproxy / prism / lumen / lxc / ddns / zte-iptv / libstdcpp + zerotier / tcpdump / htop / nano / rsync
+            - 附加模块：ttyd / flowproxy / prism / lumen / lxc / zte-iptv / libstdcpp（zerotier 不内置，刷机后按需 `apk add zerotier`）/ tcpdump / htop / nano / rsync
             - 刷机入口：原厂登录 `http://192.168.5.1` 后访问 `http://192.168.5.1/supgrade.html`
           files: release/*
