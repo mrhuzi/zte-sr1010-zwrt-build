@@ -89,7 +89,7 @@ jobs:
       # 必须在 git clone 之后恢复缓存，否则非空 zwrt/ 目录会导致 git clone 失败
       - name: Restore ccache & dl cache
         if: ${{ inputs.enable_ccache }}
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             zwrt/.ccache
@@ -167,7 +167,7 @@ jobs:
 
       - name: Publish GitHub Release
         if: ${{ inputs.publish_release }}
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3.1.1
         with:
           tag_name: ${{ steps.zwrt.outputs.tag }}
           name: "ZWRT SR1010 ${{ steps.zwrt.outputs.tag }}"
@@ -175,5 +175,6 @@ jobs:
             - Source: `fxfall/ZWRT@${{ inputs.zwrt_ref }}` (`${{ steps.zwrt.outputs.sha }}`)
             - Config: `${{ inputs.config_file }}`
             - Mesh: `zmeshd` + `zmeshd-ir` + `zmesh-ctl` + `luci-app-zmesh`（ZMesh 主控，含 WFA EasyMesh R1–R3+、TP-Link TPDS、华硕 AiMesh、QWRT QMesh、ZTE OEM、OpenWrt ubus）
+            - 附加模块：ttyd / flowproxy / prism / lumen / lxc / ddns / zte-iptv / libstdcpp + zerotier / tcpdump / htop / nano / rsync
             - 刷机入口：原厂登录 `http://192.168.5.1` 后访问 `http://192.168.5.1/supgrade.html`
           files: release/*
