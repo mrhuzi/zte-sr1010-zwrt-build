@@ -126,25 +126,43 @@ jobs:
           done
           echo "[OK] ZMesh 主控套件已全部选中"
 
-      - name: Prepare SR1010 stock boot blobs (from repo secrets)
+      - name: Prepare SR1010 stock boot blobs (from private release)
         id: blobs
         env:
-          SR1010_UBOOT_B64: ${{ secrets.SR1010_UBOOT_B64 }}
-          SR1010_HEADER_B64: ${{ secrets.SR1010_HEADER_B64 }}
+          GH_TOKEN: ${{ secrets.BLOBS_TOKEN }}
+          BLOBS_REPO: ${{ vars.SR1010_BLOBS_REPO || 'mrhuzi/sr1010-stock-blobs' }}
+          BLOBS_TAG: ${{ vars.SR1010_BLOBS_TAG || 'stock-blobs-v1' }}
+          UBOOT_SHA: fa9e0c74a1f2f3b8e497875b7756432bd6ad8ddc97379d2770c4bf9fa5a73552
+          HEADER_SHA: 66e52bdfec2337d47867ba97a46378663b21d6e5cf7e263977622baeaa49d1ba
         run: |
-          mkdir -p "${RUNNER_TEMP}/sr1010-blobs"
-          if [ -n "${SR1010_UBOOT_B64}" ] && [ -n "${SR1010_HEADER_B64}" ]; then
-            printf '%s' "${SR1010_UBOOT_B64}" | tr -d '\r\n ' | base64 -d > "${RUNNER_TEMP}/sr1010-blobs/sr1010-uboot.bin"
-            printf '%s' "${SR1010_HEADER_B64}" | tr -d '\r\n ' | base64 -d > "${RUNNER_TEMP}/sr1010-blobs/sr1010-header.bin"
-            test "$(stat -c%s "${RUNNER_TEMP}/sr1010-blobs/sr1010-uboot.bin")" = "1572864" || { echo "sr1010-uboot.bin 大小应为 1572864 字节"; exit 1; }
-            test "$(stat -c%s "${RUNNER_TEMP}/sr1010-blobs/sr1010-header.bin")" = "512" || { echo "sr1010-header.bin 大小应为 512 字节"; exit 1; }
-            echo "SR1010_UBOOT_BIN=${RUNNER_TEMP}/sr1010-blobs/sr1010-uboot.bin" >> "$GITHUB_ENV"
-            echo "SR1010_HEADER_BIN=${RUNNER_TEMP}/sr1010-blobs/sr1010-header.bin" >> "$GITHUB_ENV"
+          DEST="${RUNNER_TEMP}/sr1010-blobs"
+          mkdir -p "${DEST}"
+          have=false
+          if [ -n "${GH_TOKEN}" ]; then
+            echo "从私有仓库 ${BLOBS_REPO} (${BLOBS_TAG}) 获取原厂引导组件"
+            gh release download "${BLOBS_TAG}" -R "${BLOBS_REPO}" -D "${DEST}" \
+              -p 'sr1010-uboot.bin' -p 'sr1010-header.bin' --clobber || true
+            for f in sr1010-uboot.bin sr1010-header.bin; do
+              if [ ! -s "${DEST}/${f}" ]; then
+                gh api -H "Accept: application/vnd.github.raw" "repos/${BLOBS_REPO}/contents/${f}" > "${DEST}/${f}" || rm -f "${DEST}/${f}"
+              fi
+            done
+            if [ -s "${DEST}/sr1010-uboot.bin" ] && [ -s "${DEST}/sr1010-header.bin" ]; then
+              echo "${UBOOT_SHA}  ${DEST}/sr1010-uboot.bin" | sha256sum -c -
+              echo "${HEADER_SHA}  ${DEST}/sr1010-header.bin" | sha256sum -c -
+              echo "SR1010_UBOOT_BIN=${DEST}/sr1010-uboot.bin" >> "$GITHUB_ENV"
+              echo "SR1010_HEADER_BIN=${DEST}/sr1010-header.bin" >> "$GITHUB_ENV"
+              have=true
+            fi
+          else
+            echo "[WARN] 未配置仓库 Secret BLOBS_TOKEN，无法读取私有原厂 blobs 仓库"
+          fi
+          if [ "${have}" = "true" ]; then
             echo "has_blobs=true" >> "$GITHUB_OUTPUT"
             echo "[OK] 已注入原厂引导组件，将生成原厂格式 sysupgrade.bin"
           else
             echo "has_blobs=false" >> "$GITHUB_OUTPUT"
-            echo "[WARN] 未配置仓库 Secrets SR1010_UBOOT_B64 / SR1010_HEADER_B64；master 分支只会生成 initramfs.itb，不会生成 sysupgrade.bin"
+            echo "[WARN] 未获取到原厂引导组件；master 分支只会生成 initramfs.itb，不会生成 sysupgrade.bin"
           fi
 
       - name: Download sources
@@ -178,7 +196,7 @@ jobs:
           # 生成 fwupdate 可识别的镜像副本（文件名以 -r<commit数>-<短sha>.bin 结尾）
           SYSUPGRADE=$(find release -maxdepth 1 -name '*-squashfs-sysupgrade.bin' | head -n1)
           if [ -z "${SYSUPGRADE}" ]; then
-            echo "ERROR: 未生成 *-squashfs-sysupgrade.bin；master 分支需在仓库 Secrets 配置 SR1010_UBOOT_B64 与 SR1010_HEADER_B64"
+            echo "ERROR: 未生成 *-squashfs-sysupgrade.bin；需在仓库 Secrets 配置 BLOBS_TOKEN（可读私有 blobs 仓库）"
             exit 1
           fi
           cp -v "${SYSUPGRADE}" "release/sr1010-zwrt-r${REV}-${SHA}.bin"
@@ -197,7 +215,7 @@ jobs:
           body: |
             - Source: `fxfall/ZWRT@${{ inputs.zwrt_ref }}` (`${{ steps.zwrt.outputs.sha }}`)
             - Config: `${{ inputs.config_file }}`
-            - 原厂引导组件：${{ steps.blobs.outputs.has_blobs == 'true' && '已从仓库 Secrets 注入原厂 U-Boot / 版本头（生成原厂格式 sysupgrade.bin）' || '未注入（master 分支仅生成 initramfs.itb）' }}
+            - 原厂引导组件：${{ steps.blobs.outputs.has_blobs == 'true' && '已从私有 blobs 仓库注入原厂 U-Boot / 版本头（生成原厂格式 sysupgrade.bin）' || '未注入（master 分支仅生成 initramfs.itb）' }}
             - Mesh: `zmeshd` + `zmeshd-ir` + `zmesh-ctl` + `luci-app-zmesh`（ZMesh 主控，含 WFA EasyMesh R1–R3+、TP-Link TPDS、华硕 AiMesh、QWRT QMesh、ZTE OEM、OpenWrt ubus）
             - 附加模块：ttyd / flowproxy / prism / lumen / zte-iptv / libstdcpp（zerotier 不内置，刷机后按需 `apk add zerotier`）/ tcpdump / htop / nano / rsync
             - 刷机入口：原厂登录 `http://192.168.5.1` 后访问 `http://192.168.5.1/supgrade.html`
