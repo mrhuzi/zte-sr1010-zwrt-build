@@ -126,6 +126,27 @@ jobs:
           done
           echo "[OK] ZMesh 主控套件已全部选中"
 
+      - name: Prepare SR1010 stock boot blobs (from repo secrets)
+        id: blobs
+        env:
+          SR1010_UBOOT_B64: ${{ secrets.SR1010_UBOOT_B64 }}
+          SR1010_HEADER_B64: ${{ secrets.SR1010_HEADER_B64 }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/sr1010-blobs"
+          if [ -n "${SR1010_UBOOT_B64}" ] && [ -n "${SR1010_HEADER_B64}" ]; then
+            printf '%s' "${SR1010_UBOOT_B64}" | tr -d '\r\n ' | base64 -d > "${RUNNER_TEMP}/sr1010-blobs/sr1010-uboot.bin"
+            printf '%s' "${SR1010_HEADER_B64}" | tr -d '\r\n ' | base64 -d > "${RUNNER_TEMP}/sr1010-blobs/sr1010-header.bin"
+            test "$(stat -c%s "${RUNNER_TEMP}/sr1010-blobs/sr1010-uboot.bin")" = "1572864" || { echo "sr1010-uboot.bin 大小应为 1572864 字节"; exit 1; }
+            test "$(stat -c%s "${RUNNER_TEMP}/sr1010-blobs/sr1010-header.bin")" = "512" || { echo "sr1010-header.bin 大小应为 512 字节"; exit 1; }
+            echo "SR1010_UBOOT_BIN=${RUNNER_TEMP}/sr1010-blobs/sr1010-uboot.bin" >> "$GITHUB_ENV"
+            echo "SR1010_HEADER_BIN=${RUNNER_TEMP}/sr1010-blobs/sr1010-header.bin" >> "$GITHUB_ENV"
+            echo "has_blobs=true" >> "$GITHUB_OUTPUT"
+            echo "[OK] 已注入原厂引导组件，将生成原厂格式 sysupgrade.bin"
+          else
+            echo "has_blobs=false" >> "$GITHUB_OUTPUT"
+            echo "[WARN] 未配置仓库 Secrets SR1010_UBOOT_B64 / SR1010_HEADER_B64；master 分支只会生成 initramfs.itb，不会生成 sysupgrade.bin"
+          fi
+
       - name: Download sources
         working-directory: zwrt
         run: |
@@ -156,9 +177,11 @@ jobs:
           find zwrt/bin/targets/zte/zx279133 -maxdepth 1 -type f -exec cp -v {} release/ \;
           # 生成 fwupdate 可识别的镜像副本（文件名以 -r<commit数>-<短sha>.bin 结尾）
           SYSUPGRADE=$(find release -maxdepth 1 -name '*-squashfs-sysupgrade.bin' | head -n1)
-          if [ -n "${SYSUPGRADE}" ]; then
-            cp -v "${SYSUPGRADE}" "release/sr1010-zwrt-r${REV}-${SHA}.bin"
+          if [ -z "${SYSUPGRADE}" ]; then
+            echo "ERROR: 未生成 *-squashfs-sysupgrade.bin；master 分支需在仓库 Secrets 配置 SR1010_UBOOT_B64 与 SR1010_HEADER_B64"
+            exit 1
           fi
+          cp -v "${SYSUPGRADE}" "release/sr1010-zwrt-r${REV}-${SHA}.bin"
           if [ "${ALL_KMODS}" = "true" ] && [ -d zwrt/bin/targets/zte/zx279133/packages ]; then
             tar -C zwrt/bin/targets/zte/zx279133 -cf - packages | zstd -T0 -9 -o release/zwrt-kmods-packages.tar.zst
           fi
@@ -174,6 +197,7 @@ jobs:
           body: |
             - Source: `fxfall/ZWRT@${{ inputs.zwrt_ref }}` (`${{ steps.zwrt.outputs.sha }}`)
             - Config: `${{ inputs.config_file }}`
+            - 原厂引导组件：${{ steps.blobs.outputs.has_blobs == 'true' && '已从仓库 Secrets 注入原厂 U-Boot / 版本头（生成原厂格式 sysupgrade.bin）' || '未注入（master 分支仅生成 initramfs.itb）' }}
             - Mesh: `zmeshd` + `zmeshd-ir` + `zmesh-ctl` + `luci-app-zmesh`（ZMesh 主控，含 WFA EasyMesh R1–R3+、TP-Link TPDS、华硕 AiMesh、QWRT QMesh、ZTE OEM、OpenWrt ubus）
             - 附加模块：ttyd / flowproxy / prism / lumen / zte-iptv / libstdcpp（zerotier 不内置，刷机后按需 `apk add zerotier`）/ tcpdump / htop / nano / rsync
             - 刷机入口：原厂登录 `http://192.168.5.1` 后访问 `http://192.168.5.1/supgrade.html`
